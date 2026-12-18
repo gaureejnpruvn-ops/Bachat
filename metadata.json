@@ -1,0 +1,8 @@
+{
+  "name": "बचत (BACHAT)",
+  "description": "आपली बचत, आपली जबाबदारी! - गट बचत, कर्ज आणि आर्थिक व्यवस्थापन प्रणाली",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

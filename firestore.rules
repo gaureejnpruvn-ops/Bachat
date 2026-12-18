@@ -1,0 +1,1005 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 / Safety Net: Default deny all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== PRIMITIVES & IDENTITY HELPERS ====================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailKey(emailKey) {
+      return emailKey is string && emailKey.size() >= 5 && emailKey.size() <= 200 && emailKey.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function userPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function userExists() {
+      return isSignedIn() && exists(userPath());
+    }
+
+    function userDoc() {
+      return get(userPath()).data;
+    }
+
+    function isActiveUser() {
+      return isVerified() && userExists() && userDoc().status == 'active';
+    }
+
+    function isSuperAdmin() {
+      return isActiveUser() && userDoc().role == 'super_admin';
+    }
+
+    function isStaff() {
+      return isActiveUser() && userDoc().role == 'staff';
+    }
+
+    function isMember() {
+      return isActiveUser() && userDoc().role == 'member';
+    }
+
+    function staffPermPath() {
+      return /databases/$(database)/documents/staff_permissions/$(request.auth.uid);
+    }
+
+    function hasStaffPerm(permKey) {
+      return isStaff()
+        && exists(staffPermPath())
+        && get(staffPermPath()).data.isActive == true
+        && get(staffPermPath()).data[permKey] == true;
+    }
+
+    function setupConfigPath() {
+      return /databases/$(database)/documents/group_settings/config;
+    }
+
+    function initialSetupNotDone() {
+      return !exists(setupConfigPath());
+    }
+
+    function authEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function invitePath(emailKey) {
+      return /databases/$(database)/documents/account_invites/$(emailKey);
+    }
+
+    // ==================== ENTITY VALIDATION BLUEPRINTS ====================
+    function isValidUserAccount(data) {
+      return data.keys().hasAll(['uid', 'email', 'fullName', 'role', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'mobile', 'fullName', 'role', 'memberId', 'memberCode', 'status', 'emailVerified', 'pinActivated', 'pinResetRequired', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && isStr(data.email, 5, 200)
+        && (!('mobile' in data) || isStr(data.mobile, 5, 20))
+        && isStr(data.fullName, 1, 120)
+        && data.role in ['super_admin', 'staff', 'member']
+        && data.status in ['active', 'inactive']
+        && (!('memberId' in data) || isStr(data.memberId, 0, 64))
+        && (!('memberCode' in data) || isStr(data.memberCode, 0, 32))
+        && (!('emailVerified' in data) || data.emailVerified is bool)
+        && (!('pinActivated' in data) || data.pinActivated is bool)
+        && (!('pinResetRequired' in data) || data.pinResetRequired is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPresetPerms(p) {
+      return p is map
+        && p.keys().hasAll(['canViewMembers', 'canAddMembers', 'canRecordSavings', 'canRecordRepayments', 'canViewLoans', 'canApproveLoans', 'canDisburseLoans', 'canVerifyPayments', 'canViewReports', 'canExportReports', 'canManageSettings'])
+        && p.keys().hasOnly(['canViewMembers', 'canAddMembers', 'canRecordSavings', 'canRecordRepayments', 'canViewLoans', 'canApproveLoans', 'canDisburseLoans', 'canVerifyPayments', 'canViewReports', 'canExportReports', 'canManageSettings'])
+        && p.canViewMembers is bool
+        && p.canAddMembers is bool
+        && p.canRecordSavings is bool
+        && p.canRecordRepayments is bool
+        && p.canViewLoans is bool
+        && p.canApproveLoans is bool
+        && p.canDisburseLoans is bool
+        && p.canVerifyPayments is bool
+        && p.canViewReports is bool
+        && p.canExportReports is bool
+        && p.canManageSettings is bool;
+    }
+
+    function isValidAccountInvite(data) {
+      return data.keys().hasAll(['email', 'role', 'fullName', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'mobile', 'role', 'fullName', 'memberId', 'memberCode', 'status', 'claimedUid', 'presetPermissions', 'createdBy', 'createdAt', 'updatedAt'])
+        && isStr(data.email, 5, 200)
+        && (!('mobile' in data) || isStr(data.mobile, 5, 20))
+        && data.role in ['super_admin', 'staff', 'member']
+        && isStr(data.fullName, 1, 120)
+        && data.status in ['pending', 'claimed', 'revoked']
+        && isValidId(data.createdBy)
+        && (!('memberId' in data) || isStr(data.memberId, 0, 64))
+        && (!('memberCode' in data) || isStr(data.memberCode, 0, 32))
+        && (!('claimedUid' in data) || isStr(data.claimedUid, 0, 128))
+        && (!('presetPermissions' in data) || isValidPresetPerms(data.presetPermissions))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data) {
+      return data.keys().hasAll(['memberCode', 'fullName', 'mobile', 'email', 'address', 'joiningDate', 'monthlySavingsPaise', 'status', 'hasLoginAccount', 'linkedUid', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['memberCode', 'fullName', 'mobile', 'email', 'address', 'joiningDate', 'monthlySavingsPaise', 'status', 'hasLoginAccount', 'loginStatus', 'linkedUid', 'aadhaarMasked', 'photoDocId', 'aadhaarDocId', 'panDocId', 'passbookDocId', 'createdBy', 'createdAt', 'updatedAt'])
+        && isStr(data.memberCode, 2, 32)
+        && data.memberCode.matches('^[A-Z0-9_\\-]+$')
+        && isStr(data.fullName, 1, 120)
+        && isStr(data.mobile, 5, 20)
+        && isStr(data.email, 5, 200)
+        && isStr(data.address, 0, 300)
+        && isStr(data.joiningDate, 8, 20)
+        && data.monthlySavingsPaise is int
+        && data.monthlySavingsPaise >= 0
+        && data.status in ['active', 'inactive']
+        && data.hasLoginAccount is bool
+        && (!('loginStatus' in data) || data.loginStatus in ['unregistered', 'pending_approval', 'active', 'locked', 'pin_reset_required'])
+        && isStr(data.linkedUid, 0, 128)
+        && (!('aadhaarMasked' in data) || isStr(data.aadhaarMasked, 0, 24))
+        && (!('photoDocId' in data) || isStr(data.photoDocId, 0, 64))
+        && (!('aadhaarDocId' in data) || isStr(data.aadhaarDocId, 0, 64))
+        && (!('panDocId' in data) || isStr(data.panDocId, 0, 64))
+        && (!('passbookDocId' in data) || isStr(data.passbookDocId, 0, 64))
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMemberDocument(data) {
+      return data.keys().hasAll(['memberId', 'memberCode', 'docType', 'fileName', 'mimeType', 'sizeBytes', 'uploadedBy', 'uploadedAt'])
+        && data.keys().hasOnly(['memberId', 'memberCode', 'docType', 'fileName', 'mimeType', 'sizeBytes', 'aadhaarMasked', 'firebaseStoragePath', 'uploadedBy', 'uploadedAt'])
+        && isValidId(data.memberId)
+        && isStr(data.memberCode, 2, 32)
+        && data.docType in ['aadhaar', 'pan', 'bank_passbook', 'passport_photo']
+        && isStr(data.fileName, 1, 200)
+        && data.mimeType in ['application/pdf', 'image/jpeg', 'image/png']
+        && data.sizeBytes is int && data.sizeBytes > 0 && data.sizeBytes <= 5242880
+        && (!('aadhaarMasked' in data) || isStr(data.aadhaarMasked, 0, 24))
+        && (!('firebaseStoragePath' in data) || isStr(data.firebaseStoragePath, 0, 300))
+        && isValidId(data.uploadedBy)
+        && data.uploadedAt is timestamp;
+    }
+
+    function isValidDocumentAccessLog(data) {
+      return data.keys().hasAll(['docId', 'memberId', 'memberCode', 'docType', 'action', 'viewerUid', 'viewerName', 'viewerRole', 'accessedAt'])
+        && data.keys().hasOnly(['docId', 'memberId', 'memberCode', 'docType', 'action', 'viewerUid', 'viewerName', 'viewerRole', 'accessedAt'])
+        && isValidId(data.docId)
+        && isValidId(data.memberId)
+        && isStr(data.memberCode, 2, 32)
+        && data.docType in ['aadhaar', 'pan', 'bank_passbook', 'passport_photo']
+        && data.action in ['upload', 'view', 'download']
+        && isValidId(data.viewerUid)
+        && isStr(data.viewerName, 1, 120)
+        && data.viewerRole in ['super_admin', 'staff', 'member']
+        && data.accessedAt is timestamp;
+    }
+
+    function isValidMonthlyDue(data) {
+      return data.keys().hasAll(['memberId', 'memberCode', 'memberName', 'ownerUid', 'financialYear', 'periodKey', 'dueDate', 'expectedPaise', 'paidPaise', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['memberId', 'memberCode', 'memberName', 'ownerUid', 'financialYear', 'periodKey', 'dueDate', 'expectedPaise', 'paidPaise', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.memberId)
+        && isStr(data.memberCode, 2, 32)
+        && isStr(data.memberName, 1, 120)
+        && isStr(data.ownerUid, 1, 128)
+        && isStr(data.financialYear, 4, 20)
+        && isStr(data.periodKey, 6, 16)
+        && isStr(data.dueDate, 8, 20)
+        && data.expectedPaise is int && data.expectedPaise >= 0
+        && data.paidPaise is int && data.paidPaise >= 0
+        && data.status in ['paid', 'partial', 'pending', 'overdue']
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSavingsTx(data) {
+      return data.keys().hasAll(['memberId', 'memberCode', 'memberName', 'ownerUid', 'dueId', 'periodKey', 'financialYear', 'amountPaise', 'paymentMode', 'referenceNo', 'paymentDate', 'receiptNo', 'entryType', 'remarks', 'recordedBy', 'createdAt'])
+        && data.keys().hasOnly(['memberId', 'memberCode', 'memberName', 'ownerUid', 'dueId', 'periodKey', 'financialYear', 'amountPaise', 'paymentMode', 'referenceNo', 'paymentDate', 'receiptNo', 'entryType', 'reversedTxId', 'remarks', 'recordedBy', 'createdAt'])
+        && isValidId(data.memberId)
+        && isStr(data.memberCode, 2, 32)
+        && isStr(data.memberName, 1, 120)
+        && isStr(data.ownerUid, 1, 128)
+        && isStr(data.dueId, 1, 64)
+        && isStr(data.periodKey, 6, 16)
+        && isStr(data.financialYear, 4, 20)
+        && data.amountPaise is int
+        && data.paymentMode in ['cash', 'upi', 'bank_transfer', 'other']
+        && isStr(data.referenceNo, 0, 80)
+        && isStr(data.paymentDate, 8, 20)
+        && isStr(data.receiptNo, 2, 40)
+        && data.entryType in ['collection', 'reversal']
+        && (!('reversedTxId' in data) || isStr(data.reversedTxId, 0, 64))
+        && isStr(data.remarks, 0, 300)
+        && isValidId(data.recordedBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLoanApplication(data) {
+      return data.keys().hasAll(['applicationNo', 'memberId', 'memberCode', 'memberName', 'ownerUid', 'requestedPaise', 'purpose', 'requestedTenureMonths', 'preferredInterestRate', 'applicationDate', 'remarks', 'status', 'interestMethod', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['applicationNo', 'memberId', 'memberCode', 'memberName', 'ownerUid', 'requestedPaise', 'purpose', 'requestedTenureMonths', 'preferredInterestRate', 'applicationDate', 'remarks', 'status', 'approvedPaise', 'approvedRate', 'approvedTenureMonths', 'interestMethod', 'reviewedBy', 'reviewRemarks', 'createdAt', 'updatedAt'])
+        && isStr(data.applicationNo, 2, 40)
+        && isValidId(data.memberId)
+        && isStr(data.memberCode, 2, 32)
+        && isStr(data.memberName, 1, 120)
+        && isStr(data.ownerUid, 1, 128)
+        && data.requestedPaise is int && data.requestedPaise > 0
+        && isStr(data.purpose, 2, 200)
+        && data.requestedTenureMonths is int && data.requestedTenureMonths > 0 && data.requestedTenureMonths <= 360
+        && data.preferredInterestRate is number && data.preferredInterestRate >= 0 && data.preferredInterestRate <= 100
+        && isStr(data.applicationDate, 8, 20)
+        && isStr(data.remarks, 0, 300)
+        && data.status in ['submitted', 'under_review', 'approved', 'rejected', 'disbursed', 'closed']
+        && data.interestMethod in ['flat', 'reducing', 'custom']
+        && (!('approvedPaise' in data) || (data.approvedPaise is int && data.approvedPaise >= 0))
+        && (!('approvedRate' in data) || (data.approvedRate is number && data.approvedRate >= 0 && data.approvedRate <= 100))
+        && (!('approvedTenureMonths' in data) || (data.approvedTenureMonths is int && data.approvedTenureMonths > 0 && data.approvedTenureMonths <= 360))
+        && (!('reviewedBy' in data) || isStr(data.reviewedBy, 0, 128))
+        && (!('reviewRemarks' in data) || isStr(data.reviewRemarks, 0, 300))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLoan(data) {
+      return data.keys().hasAll(['loanNo', 'applicationId', 'memberId', 'memberCode', 'memberName', 'ownerUid', 'financialYear', 'principalPaise', 'annualInterestRate', 'monthlyInterestRate', 'interestMethod', 'tenureMonths', 'repaymentFrequency', 'emiPaise', 'totalInterestPaise', 'totalPayablePaise', 'principalPaidPaise', 'interestPaidPaise', 'outstandingPrincipalPaise', 'outstandingInterestPaise', 'disbursementDate', 'firstRepaymentDate', 'disbursementMode', 'status', 'disbursedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['loanNo', 'applicationId', 'memberId', 'memberCode', 'memberName', 'ownerUid', 'financialYear', 'principalPaise', 'annualInterestRate', 'monthlyInterestRate', 'interestMethod', 'tenureMonths', 'repaymentFrequency', 'emiPaise', 'totalInterestPaise', 'totalPayablePaise', 'principalPaidPaise', 'interestPaidPaise', 'outstandingPrincipalPaise', 'outstandingInterestPaise', 'disbursementDate', 'firstRepaymentDate', 'disbursementMode', 'status', 'disbursedBy', 'createdAt', 'updatedAt'])
+        && isStr(data.loanNo, 2, 40)
+        && isValidId(data.applicationId)
+        && isValidId(data.memberId)
+        && isStr(data.memberCode, 2, 32)
+        && isStr(data.memberName, 1, 120)
+        && isStr(data.ownerUid, 1, 128)
+        && isStr(data.financialYear, 4, 20)
+        && data.principalPaise is int && data.principalPaise > 0
+        && data.annualInterestRate is number && data.annualInterestRate >= 0
+        && data.monthlyInterestRate is number && data.monthlyInterestRate >= 0
+        && data.interestMethod in ['flat', 'reducing', 'custom']
+        && data.tenureMonths is int && data.tenureMonths > 0
+        && data.repaymentFrequency in ['monthly', 'biweekly', 'weekly']
+        && data.emiPaise is int && data.emiPaise >= 0
+        && data.totalInterestPaise is int && data.totalInterestPaise >= 0
+        && data.totalPayablePaise is int && data.totalPayablePaise >= 0
+        && data.principalPaidPaise is int && data.principalPaidPaise >= 0
+        && data.interestPaidPaise is int && data.interestPaidPaise >= 0
+        && data.outstandingPrincipalPaise is int && data.outstandingPrincipalPaise >= 0
+        && data.outstandingInterestPaise is int && data.outstandingInterestPaise >= 0
+        && isStr(data.disbursementDate, 8, 20)
+        && isStr(data.firstRepaymentDate, 8, 20)
+        && data.disbursementMode in ['cash', 'bank_transfer', 'upi', 'other']
+        && data.status in ['active', 'closed', 'overdue']
+        && isValidId(data.disbursedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSchedule(data) {
+      return data.keys().hasAll(['loanId', 'loanNo', 'memberId', 'ownerUid', 'installmentNo', 'dueDate', 'openingPrincipalPaise', 'principalDuePaise', 'interestDuePaise', 'totalDuePaise', 'closingPrincipalPaise', 'principalPaidPaise', 'interestPaidPaise', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['loanId', 'loanNo', 'memberId', 'ownerUid', 'installmentNo', 'dueDate', 'openingPrincipalPaise', 'principalDuePaise', 'interestDuePaise', 'totalDuePaise', 'closingPrincipalPaise', 'principalPaidPaise', 'interestPaidPaise', 'status', 'paidDate', 'createdAt', 'updatedAt'])
+        && isValidId(data.loanId)
+        && isStr(data.loanNo, 2, 40)
+        && isValidId(data.memberId)
+        && isStr(data.ownerUid, 1, 128)
+        && data.installmentNo is int && data.installmentNo > 0
+        && isStr(data.dueDate, 8, 20)
+        && data.openingPrincipalPaise is int && data.openingPrincipalPaise >= 0
+        && data.principalDuePaise is int && data.principalDuePaise >= 0
+        && data.interestDuePaise is int && data.interestDuePaise >= 0
+        && data.totalDuePaise is int && data.totalDuePaise >= 0
+        && data.closingPrincipalPaise is int && data.closingPrincipalPaise >= 0
+        && data.principalPaidPaise is int && data.principalPaidPaise >= 0
+        && data.interestPaidPaise is int && data.interestPaidPaise >= 0
+        && data.status in ['pending', 'partial', 'paid', 'overdue']
+        && (!('paidDate' in data) || isStr(data.paidDate, 0, 20))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLoanRepayment(data) {
+      return data.keys().hasAll(['loanId', 'loanNo', 'memberId', 'memberCode', 'memberName', 'ownerUid', 'financialYear', 'amountPaise', 'principalAllocatedPaise', 'interestAllocatedPaise', 'paymentMode', 'referenceNo', 'paymentDate', 'receiptNo', 'repaymentType', 'remarks', 'recordedBy', 'createdAt'])
+        && data.keys().hasOnly(['loanId', 'loanNo', 'memberId', 'memberCode', 'memberName', 'ownerUid', 'financialYear', 'amountPaise', 'principalAllocatedPaise', 'interestAllocatedPaise', 'paymentMode', 'referenceNo', 'paymentDate', 'receiptNo', 'repaymentType', 'reversedRepaymentId', 'remarks', 'recordedBy', 'createdAt'])
+        && isValidId(data.loanId)
+        && isStr(data.loanNo, 2, 40)
+        && isValidId(data.memberId)
+        && isStr(data.memberCode, 2, 32)
+        && isStr(data.memberName, 1, 120)
+        && isStr(data.ownerUid, 1, 128)
+        && isStr(data.financialYear, 4, 20)
+        && data.amountPaise is int
+        && data.principalAllocatedPaise is int
+        && data.interestAllocatedPaise is int
+        && data.paymentMode in ['cash', 'upi', 'bank_transfer', 'other']
+        && isStr(data.referenceNo, 0, 80)
+        && isStr(data.paymentDate, 8, 20)
+        && isStr(data.receiptNo, 2, 40)
+        && data.repaymentType in ['regular', 'partial', 'advance', 'early_closure', 'reversal']
+        && (!('reversedRepaymentId' in data) || isStr(data.reversedRepaymentId, 0, 64))
+        && isStr(data.remarks, 0, 300)
+        && isValidId(data.recordedBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCashBankTx(data) {
+      return data.keys().hasAll(['txDate', 'financialYear', 'accountType', 'category', 'direction', 'amountPaise', 'particulars', 'recordedBy', 'createdAt'])
+        && data.keys().hasOnly(['txDate', 'financialYear', 'accountType', 'category', 'direction', 'amountPaise', 'memberId', 'loanId', 'referenceId', 'particulars', 'recordedBy', 'createdAt'])
+        && isStr(data.txDate, 8, 20)
+        && isStr(data.financialYear, 4, 20)
+        && data.accountType in ['cash', 'bank']
+        && data.category in ['opening_balance', 'savings_collection', 'loan_disbursement', 'principal_recovery', 'interest_collection', 'other_receipt', 'other_payment', 'reversal']
+        && data.direction in ['inflow', 'outflow']
+        && data.amountPaise is int && data.amountPaise > 0
+        && (!('memberId' in data) || isStr(data.memberId, 0, 64))
+        && (!('loanId' in data) || isStr(data.loanId, 0, 64))
+        && (!('referenceId' in data) || isStr(data.referenceId, 0, 64))
+        && isStr(data.particulars, 1, 300)
+        && isValidId(data.recordedBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidGroupSettings(data) {
+      return data.keys().hasAll(['groupName', 'groupTagline', 'groupAddress', 'financialYear', 'standardMonthlySavingsPaise', 'collectionDueDay', 'defaultInterestRate', 'defaultInterestMethod', 'repaymentFrequency', 'currency', 'dateFormat', 'openingCashPaise', 'openingBankPaise', 'initialSetupCompleted', 'primaryAdminUid', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['groupName', 'groupTagline', 'groupAddress', 'groupLogoText', 'financialYear', 'standardMonthlySavingsPaise', 'collectionDueDay', 'defaultInterestRate', 'defaultInterestMethod', 'repaymentFrequency', 'currency', 'dateFormat', 'openingCashPaise', 'openingBankPaise', 'initialSetupCompleted', 'primaryAdminUid', 'updatedBy', 'createdAt', 'updatedAt'])
+        && isStr(data.groupName, 1, 120)
+        && isStr(data.groupTagline, 0, 200)
+        && isStr(data.groupAddress, 0, 300)
+        && (!('groupLogoText' in data) || isStr(data.groupLogoText, 0, 40))
+        && isStr(data.financialYear, 4, 20)
+        && data.standardMonthlySavingsPaise is int && data.standardMonthlySavingsPaise >= 0
+        && data.collectionDueDay is int && data.collectionDueDay >= 1 && data.collectionDueDay <= 28
+        && data.defaultInterestRate is number && data.defaultInterestRate >= 0 && data.defaultInterestRate <= 100
+        && data.defaultInterestMethod in ['flat', 'reducing', 'custom']
+        && data.repaymentFrequency in ['monthly', 'biweekly', 'weekly']
+        && isStr(data.currency, 1, 10)
+        && isStr(data.dateFormat, 4, 20)
+        && data.openingCashPaise is int && data.openingCashPaise >= 0
+        && data.openingBankPaise is int && data.openingBankPaise >= 0
+        && data.initialSetupCompleted is bool
+        && isValidId(data.primaryAdminUid)
+        && isValidId(data.updatedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStaffPermission(data) {
+      return data.keys().hasAll(['userId', 'email', 'fullName', 'canViewMembers', 'canAddMembers', 'canRecordSavings', 'canRecordRepayments', 'canViewLoans', 'canApproveLoans', 'canDisburseLoans', 'canVerifyPayments', 'canViewReports', 'canExportReports', 'canManageSettings', 'isActive', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'email', 'fullName', 'canViewMembers', 'canAddMembers', 'canRecordSavings', 'canRecordRepayments', 'canViewLoans', 'canApproveLoans', 'canDisburseLoans', 'canVerifyPayments', 'canViewReports', 'canExportReports', 'canManageSettings', 'isActive', 'updatedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.userId)
+        && isStr(data.email, 5, 200)
+        && isStr(data.fullName, 1, 120)
+        && data.canViewMembers is bool
+        && data.canAddMembers is bool
+        && data.canRecordSavings is bool
+        && data.canRecordRepayments is bool
+        && data.canViewLoans is bool
+        && data.canApproveLoans is bool
+        && data.canDisburseLoans is bool
+        && data.canVerifyPayments is bool
+        && data.canViewReports is bool
+        && data.canExportReports is bool
+        && data.canManageSettings is bool
+        && data.isActive is bool
+        && isValidId(data.updatedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['targetUid', 'targetRole', 'type', 'title', 'message', 'isRead', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['targetUid', 'targetRole', 'memberId', 'type', 'title', 'message', 'isRead', 'createdBy', 'createdAt'])
+        && isStr(data.targetUid, 1, 128)
+        && data.targetRole in ['all_admins', 'member', 'staff']
+        && (!('memberId' in data) || isStr(data.memberId, 0, 64))
+        && isStr(data.type, 1, 60)
+        && isStr(data.title, 1, 150)
+        && isStr(data.message, 1, 400)
+        && data.isRead is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['txId', 'userId', 'userName', 'userRole', 'action', 'entityType', 'entityId', 'previousValue', 'newValue', 'txDate', 'remarks', 'createdAt'])
+        && data.keys().hasOnly(['txId', 'userId', 'userName', 'userRole', 'action', 'entityType', 'entityId', 'previousValue', 'newValue', 'txDate', 'remarks', 'createdAt'])
+        && isStr(data.txId, 1, 80)
+        && isValidId(data.userId)
+        && isStr(data.userName, 1, 120)
+        && data.userRole in ['super_admin', 'staff', 'member']
+        && isStr(data.action, 1, 80)
+        && isStr(data.entityType, 1, 60)
+        && isStr(data.entityId, 1, 80)
+        && isStr(data.previousValue, 0, 1000)
+        && isStr(data.newValue, 0, 1000)
+        && isStr(data.txDate, 8, 20)
+        && isStr(data.remarks, 0, 300)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMemberPaymentSubmission(data) {
+      return data.keys().hasAll(['submission_id', 'member_id', 'member_code', 'member_name', 'payment_month', 'payment_reference_no', 'payment_date', 'savings_amount', 'principal_amount', 'interest_amount', 'other_charges', 'total_amount', 'transaction_id', 'payment_mode', 'remarks', 'status', 'submitted_at', 'submitted_by', 'accounting_posted'])
+        && data.keys().hasOnly(['submission_id', 'member_id', 'member_code', 'member_name', 'payment_month', 'payment_reference_no', 'payment_date', 'savings_amount', 'principal_amount', 'interest_amount', 'other_charges', 'total_amount', 'loan_id', 'loan_no', 'transaction_id', 'payment_mode', 'attachment_path', 'attachment_file_name', 'attachment_mime_type', 'remarks', 'status', 'submitted_at', 'submitted_by', 'verified_by', 'verified_by_name', 'verified_at', 'verification_remarks', 'rejection_reason', 'accounting_posted', 'official_transaction_id', 'official_receipt_no', 'official_savings_tx_id', 'official_repayment_id', 'official_other_charge_tx_id', 'allocation_mismatch_flag', 'allocation_mismatch_note', 'updated_at'])
+        && isValidId(data.submission_id)
+        && isValidId(data.member_id)
+        && isStr(data.member_code, 2, 32)
+        && isStr(data.member_name, 1, 120)
+        && isStr(data.payment_month, 7, 10)
+        && data.payment_month.matches('^[0-9]{4}-(0[1-9]|1[0-2])$')
+        && isStr(data.payment_reference_no, 2, 64)
+        && isStr(data.payment_date, 8, 20)
+        && data.savings_amount is int && data.savings_amount >= 0
+        && data.principal_amount is int && data.principal_amount >= 0
+        && data.interest_amount is int && data.interest_amount >= 0
+        && data.other_charges is int && data.other_charges >= 0
+        && data.total_amount is int && data.total_amount > 0
+        && data.total_amount == data.savings_amount + data.principal_amount + data.interest_amount + data.other_charges
+        && (!('loan_id' in data) || isStr(data.loan_id, 0, 64))
+        && (!('loan_no' in data) || isStr(data.loan_no, 0, 40))
+        && isStr(data.transaction_id, 0, 80)
+        && data.payment_mode in ['cash', 'upi', 'bank_transfer', 'other']
+        && (!(data.payment_mode in ['upi', 'bank_transfer']) || data.transaction_id.size() >= 3)
+        && (!('attachment_path' in data) || isStr(data.attachment_path, 0, 300))
+        && (!('attachment_file_name' in data) || isStr(data.attachment_file_name, 0, 200))
+        && (!('attachment_mime_type' in data) || data.attachment_mime_type in ['application/pdf', 'image/jpeg', 'image/png'])
+        && isStr(data.remarks, 0, 300)
+        && data.status in ['SUBMITTED', 'UNDER VERIFICATION', 'APPROVED', 'REJECTED', 'CORRECTION REQUIRED']
+        && data.submitted_at is timestamp
+        && isValidId(data.submitted_by)
+        && (!('verified_by' in data) || isStr(data.verified_by, 0, 128))
+        && (!('verified_by_name' in data) || isStr(data.verified_by_name, 0, 120))
+        && (!('verified_at' in data) || data.verified_at is timestamp)
+        && (!('verification_remarks' in data) || isStr(data.verification_remarks, 0, 300))
+        && (!('rejection_reason' in data) || isStr(data.rejection_reason, 0, 300))
+        && data.accounting_posted is bool
+        && (!('official_transaction_id' in data) || isStr(data.official_transaction_id, 0, 80))
+        && (!('official_receipt_no' in data) || isStr(data.official_receipt_no, 0, 40))
+        && (!('official_savings_tx_id' in data) || isStr(data.official_savings_tx_id, 0, 64))
+        && (!('official_repayment_id' in data) || isStr(data.official_repayment_id, 0, 64))
+        && (!('official_other_charge_tx_id' in data) || isStr(data.official_other_charge_tx_id, 0, 64))
+        && (!('allocation_mismatch_flag' in data) || data.allocation_mismatch_flag is bool)
+        && (!('allocation_mismatch_note' in data) || isStr(data.allocation_mismatch_note, 0, 300))
+        && (!('updated_at' in data) || data.updated_at is timestamp);
+    }
+
+    // ==================== COLLECTION RULES ====================
+
+    // 0. Connection test doc
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    // 1. Users
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(userId)
+        && isVerified()
+        && isValidUserAccount(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          // Bootstrap Super Admin #1 atomically with group_settings/config
+          (
+            request.auth.uid == userId
+            && incoming().role == 'super_admin'
+            && incoming().status == 'active'
+            && initialSetupNotDone()
+            && existsAfter(setupConfigPath())
+          )
+          ||
+          // Claiming an admin-created invite matching verified email
+          (
+            request.auth.uid == userId
+            && exists(invitePath(authEmailLower()))
+            && get(invitePath(authEmailLower())).data.status == 'pending'
+            && get(invitePath(authEmailLower())).data.role == incoming().role
+            && (!('memberId' in get(invitePath(authEmailLower())).data) || incoming().memberId == get(invitePath(authEmailLower())).data.memberId)
+            && incoming().status == 'active'
+          )
+        );
+      allow update: if isValidId(userId)
+        && isVerified()
+        && isValidUserAccount(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'mobile', 'status', 'role', 'memberId', 'memberCode', 'emailVerified', 'pinActivated', 'pinResetRequired', 'updatedAt']))
+          || (request.auth.uid == userId && incoming().role == existing().role && incoming().status == existing().status && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    // 2. Account Invites
+    match /account_invites/{inviteEmail} {
+      allow get: if isValidEmailKey(inviteEmail) && isSignedIn() && (authEmailLower() == inviteEmail || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create: if isValidEmailKey(inviteEmail)
+        && isSuperAdmin()
+        && isValidAccountInvite(incoming())
+        && incoming().email == inviteEmail
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidEmailKey(inviteEmail)
+        && isVerified()
+        && isValidAccountInvite(incoming())
+        && incoming().email == existing().email
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'fullName', 'mobile', 'memberId', 'memberCode', 'status', 'presetPermissions', 'updatedAt']))
+          || (
+            authEmailLower() == inviteEmail
+            && existing().status == 'pending'
+            && incoming().status == 'claimed'
+            && incoming().claimedUid == request.auth.uid
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedUid', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidEmailKey(inviteEmail) && isSuperAdmin();
+    }
+
+    // 3. Members (never delete)
+    match /members/{memberId} {
+      allow get: if isValidId(memberId) && isActiveUser() && (
+        isSuperAdmin()
+        || hasStaffPerm('canViewMembers')
+        || (isMember() && (userDoc().memberId == memberId || existing().linkedUid == request.auth.uid))
+      );
+      allow list: if isActiveUser() && (
+        isSuperAdmin()
+        || hasStaffPerm('canViewMembers')
+        || (isMember() && (resource.data.linkedUid == request.auth.uid || resource.data.memberCode == userDoc().memberCode))
+      );
+      allow create: if isValidId(memberId)
+        && (isSuperAdmin() || hasStaffPerm('canAddMembers'))
+        && isValidMember(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(memberId)
+        && isVerified()
+        && isValidMember(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'mobile', 'email', 'address', 'joiningDate', 'monthlySavingsPaise', 'status', 'hasLoginAccount', 'loginStatus', 'linkedUid', 'aadhaarMasked', 'photoDocId', 'aadhaarDocId', 'panDocId', 'passbookDocId', 'updatedAt']))
+          || (hasStaffPerm('canAddMembers') && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'mobile', 'email', 'address', 'monthlySavingsPaise', 'aadhaarMasked', 'photoDocId', 'aadhaarDocId', 'panDocId', 'passbookDocId', 'updatedAt']))
+          || (
+            // Member claiming their own member link via invite
+            isActiveUser()
+            && existing().linkedUid == 'unclaimed'
+            && incoming().linkedUid == request.auth.uid
+            && incoming().hasLoginAccount == true
+            && userDoc().memberId == memberId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['hasLoginAccount', 'loginStatus', 'linkedUid', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    // 4. Monthly Savings Dues
+    match /monthly_savings_dues/{dueId} {
+      allow get: if isValidId(dueId) && isActiveUser() && (
+        isSuperAdmin()
+        || hasStaffPerm('canRecordSavings')
+        || hasStaffPerm('canViewReports')
+        || (isMember() && existing().memberId == userDoc().memberId)
+      );
+      allow list: if isActiveUser() && (
+        isSuperAdmin()
+        || hasStaffPerm('canRecordSavings')
+        || hasStaffPerm('canViewReports')
+        || (isMember() && resource.data.memberId == userDoc().memberId)
+      );
+      allow create: if isValidId(dueId)
+        && (isSuperAdmin() || hasStaffPerm('canRecordSavings'))
+        && isValidMonthlyDue(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(dueId)
+        && (isSuperAdmin() || hasStaffPerm('canRecordSavings'))
+        && isValidMonthlyDue(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['paidPaise', 'status', 'expectedPaise', 'dueDate', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 5. Savings Transactions (Immutable - never update or delete)
+    match /savings_transactions/{txId} {
+      allow get: if isValidId(txId) && isActiveUser() && (
+        isSuperAdmin()
+        || hasStaffPerm('canRecordSavings')
+        || hasStaffPerm('canViewReports')
+        || (isMember() && existing().memberId == userDoc().memberId)
+      );
+      allow list: if isActiveUser() && (
+        isSuperAdmin()
+        || hasStaffPerm('canRecordSavings')
+        || hasStaffPerm('canViewReports')
+        || (isMember() && resource.data.memberId == userDoc().memberId)
+      );
+      allow create: if isValidId(txId)
+        && (isSuperAdmin() || hasStaffPerm('canRecordSavings'))
+        && isValidSavingsTx(incoming())
+        && (incoming().entryType == 'collection' || isSuperAdmin())
+        && incoming().recordedBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 6. Loan Applications
+    match /loan_applications/{appId} {
+      allow get: if isValidId(appId) && isActiveUser() && (
+        isSuperAdmin()
+        || hasStaffPerm('canViewLoans')
+        || (isMember() && existing().memberId == userDoc().memberId)
+      );
+      allow list: if isActiveUser() && (
+        isSuperAdmin()
+        || hasStaffPerm('canViewLoans')
+        || (isMember() && resource.data.memberId == userDoc().memberId)
+      );
+      allow create: if isValidId(appId)
+        && isValidLoanApplication(incoming())
+        && incoming().status == 'submitted'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin()
+          || (isMember() && incoming().memberId == userDoc().memberId && incoming().ownerUid == request.auth.uid)
+        );
+      allow update: if isValidId(appId)
+        && isValidLoanApplication(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvedPaise', 'approvedRate', 'approvedTenureMonths', 'interestMethod', 'reviewedBy', 'reviewRemarks', 'updatedAt']))
+          || (
+            hasStaffPerm('canApproveLoans')
+            && existing().status in ['submitted', 'under_review']
+            && incoming().status in ['under_review', 'approved', 'rejected']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvedPaise', 'approvedRate', 'approvedTenureMonths', 'interestMethod', 'reviewedBy', 'reviewRemarks', 'updatedAt'])
+          )
+          || (
+            hasStaffPerm('canDisburseLoans')
+            && existing().status == 'approved'
+            && incoming().status == 'disbursed'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    // 7. Loans
+    match /loans/{loanId} {
+      allow get: if isValidId(loanId) && isActiveUser() && (
+        isSuperAdmin()
+        || hasStaffPerm('canViewLoans')
+        || hasStaffPerm('canRecordRepayments')
+        || hasStaffPerm('canViewReports')
+        || (isMember() && existing().memberId == userDoc().memberId)
+      );
+      allow list: if isActiveUser() && (
+        isSuperAdmin()
+        || hasStaffPerm('canViewLoans')
+        || hasStaffPerm('canRecordRepayments')
+        || hasStaffPerm('canViewReports')
+        || (isMember() && resource.data.memberId == userDoc().memberId)
+      );
+      allow create: if isValidId(loanId)
+        && (isSuperAdmin() || hasStaffPerm('canDisburseLoans'))
+        && isValidLoan(incoming())
+        && incoming().disbursedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(loanId)
+        && (isSuperAdmin() || hasStaffPerm('canRecordRepayments'))
+        && isValidLoan(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['principalPaidPaise', 'interestPaidPaise', 'outstandingPrincipalPaise', 'outstandingInterestPaise', 'status', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 8. Repayment Schedules
+    match /repayment_schedules/{scheduleId} {
+      allow get: if isValidId(scheduleId) && isActiveUser() && (
+        isSuperAdmin()
+        || hasStaffPerm('canViewLoans')
+        || hasStaffPerm('canRecordRepayments')
+        || (isMember() && existing().memberId == userDoc().memberId)
+      );
+      allow list: if isActiveUser() && (
+        isSuperAdmin()
+        || hasStaffPerm('canViewLoans')
+        || hasStaffPerm('canRecordRepayments')
+        || (isMember() && resource.data.memberId == userDoc().memberId)
+      );
+      allow create: if isValidId(scheduleId)
+        && (isSuperAdmin() || hasStaffPerm('canDisburseLoans'))
+        && isValidSchedule(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(scheduleId)
+        && (isSuperAdmin() || hasStaffPerm('canRecordRepayments'))
+        && isValidSchedule(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['principalPaidPaise', 'interestPaidPaise', 'status', 'paidDate', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 9. Loan Repayments (Immutable)
+    match /loan_repayments/{repaymentId} {
+      allow get: if isValidId(repaymentId) && isActiveUser() && (
+        isSuperAdmin()
+        || hasStaffPerm('canRecordRepayments')
+        || hasStaffPerm('canViewReports')
+        || (isMember() && existing().memberId == userDoc().memberId)
+      );
+      allow list: if isActiveUser() && (
+        isSuperAdmin()
+        || hasStaffPerm('canRecordRepayments')
+        || hasStaffPerm('canViewReports')
+        || (isMember() && resource.data.memberId == userDoc().memberId)
+      );
+      allow create: if isValidId(repaymentId)
+        && (isSuperAdmin() || hasStaffPerm('canRecordRepayments'))
+        && isValidLoanRepayment(incoming())
+        && (incoming().repaymentType != 'reversal' || isSuperAdmin())
+        && incoming().recordedBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 10. Cash & Bank Ledger (Immutable)
+    match /cash_bank_transactions/{ledgerId} {
+      allow get: if isValidId(ledgerId) && (isSuperAdmin() || hasStaffPerm('canViewReports'));
+      allow list: if isSuperAdmin() || hasStaffPerm('canViewReports');
+      allow create: if isValidId(ledgerId)
+        && (
+          isSuperAdmin()
+          || hasStaffPerm('canRecordSavings')
+          || hasStaffPerm('canRecordRepayments')
+          || hasStaffPerm('canDisburseLoans')
+        )
+        && isValidCashBankTx(incoming())
+        && incoming().recordedBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 11. Group Settings
+    match /group_settings/{settingId} {
+      allow get: if isValidId(settingId) && isSignedIn();
+      allow list: if isSuperAdmin();
+      allow create: if settingId == 'config'
+        && isVerified()
+        && isValidGroupSettings(incoming())
+        && initialSetupNotDone()
+        && incoming().primaryAdminUid == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if settingId == 'config'
+        && (isSuperAdmin() || hasStaffPerm('canManageSettings'))
+        && isValidGroupSettings(incoming())
+        && incoming().primaryAdminUid == existing().primaryAdminUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['groupName', 'groupTagline', 'groupAddress', 'groupLogoText', 'financialYear', 'standardMonthlySavingsPaise', 'collectionDueDay', 'defaultInterestRate', 'defaultInterestMethod', 'repaymentFrequency', 'currency', 'dateFormat', 'openingCashPaise', 'openingBankPaise', 'updatedBy', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 12. Staff Permissions
+    match /staff_permissions/{userId} {
+      allow get: if isValidId(userId) && isActiveUser() && (isSuperAdmin() || request.auth.uid == userId);
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(userId)
+        && isVerified()
+        && isValidStaffPermission(incoming())
+        && incoming().userId == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isSuperAdmin() && incoming().updatedBy == request.auth.uid)
+          || (
+            request.auth.uid == userId
+            && exists(invitePath(authEmailLower()))
+            && get(invitePath(authEmailLower())).data.status == 'pending'
+            && get(invitePath(authEmailLower())).data.role == 'staff'
+            && incoming().isActive == true
+            && (!('presetPermissions' in get(invitePath(authEmailLower())).data) || (
+              incoming().canViewMembers == get(invitePath(authEmailLower())).data.presetPermissions.canViewMembers
+              && incoming().canAddMembers == get(invitePath(authEmailLower())).data.presetPermissions.canAddMembers
+              && incoming().canRecordSavings == get(invitePath(authEmailLower())).data.presetPermissions.canRecordSavings
+              && incoming().canRecordRepayments == get(invitePath(authEmailLower())).data.presetPermissions.canRecordRepayments
+              && incoming().canViewLoans == get(invitePath(authEmailLower())).data.presetPermissions.canViewLoans
+              && incoming().canApproveLoans == get(invitePath(authEmailLower())).data.presetPermissions.canApproveLoans
+              && incoming().canDisburseLoans == get(invitePath(authEmailLower())).data.presetPermissions.canDisburseLoans
+              && incoming().canVerifyPayments == get(invitePath(authEmailLower())).data.presetPermissions.canVerifyPayments
+              && incoming().canViewReports == get(invitePath(authEmailLower())).data.presetPermissions.canViewReports
+              && incoming().canExportReports == get(invitePath(authEmailLower())).data.presetPermissions.canExportReports
+              && incoming().canManageSettings == get(invitePath(authEmailLower())).data.presetPermissions.canManageSettings
+            ))
+          )
+        );
+      allow update: if isValidId(userId)
+        && isSuperAdmin()
+        && isValidStaffPermission(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(userId) && isSuperAdmin();
+    }
+
+    // 13. Notifications
+    match /notifications/{notifId} {
+      allow get: if isValidId(notifId) && isActiveUser() && (
+        isSuperAdmin()
+        || (isStaff() && existing().targetRole == 'staff')
+        || existing().targetUid == request.auth.uid
+      );
+      allow list: if isActiveUser() && (
+        isSuperAdmin()
+        || (isStaff() && resource.data.targetRole == 'staff')
+        || resource.data.targetUid == request.auth.uid
+      );
+      allow create: if isValidId(notifId)
+        && isActiveUser()
+        && isValidNotification(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(notifId)
+        && isActiveUser()
+        && isValidNotification(incoming())
+        && (isSuperAdmin() || existing().targetUid == request.auth.uid)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
+      allow delete: if isValidId(notifId) && isSuperAdmin();
+    }
+
+    // 14. Audit Logs (Immutable)
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(logId)
+        && isVerified()
+        && isValidAuditLog(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 15. Private KYC Document Metadata (Immutable metadata records, no public URLs)
+    match /member_documents/{docId} {
+      allow get: if isValidId(docId) && isActiveUser() && (
+        isSuperAdmin()
+        || hasStaffPerm('canViewMembers')
+        || (isMember() && existing().memberId == userDoc().memberId)
+      );
+      allow list: if isActiveUser() && (
+        isSuperAdmin()
+        || hasStaffPerm('canViewMembers')
+        || (isMember() && resource.data.memberId == userDoc().memberId)
+      );
+      allow create: if isValidId(docId)
+        && isActiveUser()
+        && isValidMemberDocument(incoming())
+        && incoming().uploadedBy == request.auth.uid
+        && incoming().uploadedAt == request.time
+        && (
+          isSuperAdmin()
+          || hasStaffPerm('canAddMembers')
+          || (isMember() && incoming().memberId == userDoc().memberId)
+        );
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 16. Document Access Logs (Immutable)
+    match /document_access_logs/{logId} {
+      allow get: if isValidId(logId) && isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(logId)
+        && isActiveUser()
+        && isValidDocumentAccessLog(incoming())
+        && incoming().viewerUid == request.auth.uid
+        && incoming().accessedAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 17. Member Payment Submissions & Admin Verification
+    match /member_payment_submissions/{submissionId} {
+      allow get: if isValidId(submissionId) && isActiveUser() && (
+        isSuperAdmin()
+        || hasStaffPerm('canVerifyPayments')
+        || (isMember() && existing().member_id == userDoc().memberId)
+      );
+      allow list: if isActiveUser() && (
+        isSuperAdmin()
+        || hasStaffPerm('canVerifyPayments')
+        || (isMember() && resource.data.member_id == userDoc().memberId)
+      );
+      allow create: if isValidId(submissionId)
+        && isActiveUser()
+        && isValidMemberPaymentSubmission(incoming())
+        && incoming().submission_id == submissionId
+        && incoming().status == 'SUBMITTED'
+        && incoming().accounting_posted == false
+        && incoming().submitted_by == request.auth.uid
+        && incoming().submitted_at == request.time
+        && exists(/databases/$(database)/documents/members/$(incoming().member_id))
+        && (
+          isSuperAdmin()
+          || (isMember() && incoming().member_id == userDoc().memberId)
+        );
+      allow update: if isValidId(submissionId)
+        && isActiveUser()
+        && isValidMemberPaymentSubmission(incoming())
+        && incoming().submission_id == existing().submission_id
+        && incoming().member_id == existing().member_id
+        && incoming().submitted_by == existing().submitted_by
+        && incoming().submitted_at == existing().submitted_at
+        && incoming().updated_at == request.time
+        && existing().accounting_posted == false
+        && existing().status != 'APPROVED'
+        && existing().status != 'REJECTED'
+        && (
+          (
+            isMember()
+            && existing().member_id == userDoc().memberId
+            && existing().status in ['SUBMITTED', 'CORRECTION REQUIRED']
+            && incoming().status == 'SUBMITTED'
+            && incoming().accounting_posted == false
+            && incoming().diff(existing()).affectedKeys().hasOnly(['payment_month', 'payment_date', 'savings_amount', 'principal_amount', 'interest_amount', 'other_charges', 'total_amount', 'loan_id', 'loan_no', 'transaction_id', 'payment_mode', 'attachment_path', 'attachment_file_name', 'attachment_mime_type', 'remarks', 'status', 'updated_at'])
+          )
+          || (
+            (isSuperAdmin() || hasStaffPerm('canVerifyPayments'))
+            && incoming().status in ['UNDER VERIFICATION', 'CORRECTION REQUIRED', 'REJECTED', 'APPROVED']
+            && (incoming().status != 'REJECTED' || ('rejection_reason' in incoming() && incoming().rejection_reason.size() > 0))
+            && incoming().verified_by == request.auth.uid
+            && incoming().verified_at == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'verified_by', 'verified_by_name', 'verified_at', 'verification_remarks', 'rejection_reason', 'accounting_posted', 'official_transaction_id', 'official_receipt_no', 'official_savings_tx_id', 'official_repayment_id', 'official_other_charge_tx_id', 'allocation_mismatch_flag', 'allocation_mismatch_note', 'updated_at'])
+          )
+        );
+      allow delete: if false;
+    }
+  }
+}

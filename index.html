@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="mr" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('bachat_theme');
+          if (t === 'light') document.documentElement.classList.remove('dark');
+          else document.documentElement.classList.add('dark');
+          var l = localStorage.getItem('bachat_lang');
+          if (l === 'en' || l === 'mr') document.documentElement.lang = l;
+        } catch (e) {}
+      })();
+    </script>
+    <title>बचत (BACHAT) — आपली बचत, आपली जबाबदारी!</title>
+    <meta
+      name="description"
+      content="आपली बचत, आपली जबाबदारी! - गट बचत, कर्ज वितरण, व्याज गणना आणि पारदर्शक आर्थिक व्यवस्थापन प्रणाली."
+    />
+    <meta property="og:title" content="बचत (BACHAT) — आपली बचत, आपली जबाबदारी!" />
+    <meta
+      property="og:description"
+      content="गट बचत, कर्ज वितरण, व्याज गणना आणि पारदर्शक आर्थिक व्यवस्थापन प्रणाली."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#065f46" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="बचत" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="bg-slate-50 text-slate-900 antialiased">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

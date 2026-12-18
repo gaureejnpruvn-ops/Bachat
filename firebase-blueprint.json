@@ -1,0 +1,493 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated user profile and role assignment",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "mobile": { "type": "string", "maxLength": 20 },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["super_admin", "staff", "member"] },
+        "memberId": { "type": "string", "maxLength": 64 },
+        "memberCode": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "emailVerified": { "type": "boolean" },
+        "pinActivated": { "type": "boolean" },
+        "pinResetRequired": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "fullName", "role", "status", "createdAt", "updatedAt"]
+    },
+    "AccountInvite": {
+      "title": "AccountInvite",
+      "description": "Admin-issued invitation linking an email and mobile to a role and optional member record",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "mobile": { "type": "string", "maxLength": 20 },
+        "role": { "type": "string", "enum": ["super_admin", "staff", "member"] },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "memberId": { "type": "string", "maxLength": 64 },
+        "memberCode": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["pending", "claimed", "revoked"] },
+        "claimedUid": { "type": "string", "maxLength": 128 },
+        "presetPermissions": { "type": "object" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "role", "fullName", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Member": {
+      "title": "Member",
+      "description": "Savings group member master profile with masked KYC references",
+      "type": "object",
+      "properties": {
+        "memberCode": { "type": "string", "maxLength": 32, "pattern": "^[A-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "mobile": { "type": "string", "maxLength": 20 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "address": { "type": "string", "maxLength": 300 },
+        "joiningDate": { "type": "string", "maxLength": 20 },
+        "monthlySavingsPaise": { "type": "integer" },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "hasLoginAccount": { "type": "boolean" },
+        "loginStatus": { "type": "string", "enum": ["unregistered", "pending_approval", "active", "locked", "pin_reset_required"] },
+        "linkedUid": { "type": "string", "maxLength": 128 },
+        "aadhaarMasked": { "type": "string", "maxLength": 24 },
+        "photoDocId": { "type": "string", "maxLength": 64 },
+        "aadhaarDocId": { "type": "string", "maxLength": 64 },
+        "panDocId": { "type": "string", "maxLength": 64 },
+        "passbookDocId": { "type": "string", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberCode", "fullName", "mobile", "email", "address", "joiningDate", "monthlySavingsPaise", "status", "hasLoginAccount", "linkedUid", "createdBy", "createdAt", "updatedAt"]
+    },
+    "MemberDocument": {
+      "title": "MemberDocument",
+      "description": "Private KYC document metadata referencing private vault storage (no public URLs)",
+      "type": "object",
+      "properties": {
+        "memberId": { "type": "string", "maxLength": 64 },
+        "memberCode": { "type": "string", "maxLength": 32 },
+        "docType": { "type": "string", "enum": ["aadhaar", "pan", "bank_passbook", "passport_photo"] },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "mimeType": { "type": "string", "maxLength": 80 },
+        "sizeBytes": { "type": "integer" },
+        "aadhaarMasked": { "type": "string", "maxLength": 24 },
+        "firebaseStoragePath": { "type": "string", "maxLength": 300 },
+        "uploadedBy": { "type": "string", "maxLength": 128 },
+        "uploadedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberId", "memberCode", "docType", "fileName", "mimeType", "sizeBytes", "uploadedBy", "uploadedAt"]
+    },
+    "DocumentAccessLog": {
+      "title": "DocumentAccessLog",
+      "description": "Immutable log of KYC document uploads, views, and downloads",
+      "type": "object",
+      "properties": {
+        "docId": { "type": "string", "maxLength": 64 },
+        "memberId": { "type": "string", "maxLength": 64 },
+        "memberCode": { "type": "string", "maxLength": 32 },
+        "docType": { "type": "string", "enum": ["aadhaar", "pan", "bank_passbook", "passport_photo"] },
+        "action": { "type": "string", "enum": ["upload", "view", "download"] },
+        "viewerUid": { "type": "string", "maxLength": 128 },
+        "viewerName": { "type": "string", "maxLength": 120 },
+        "viewerRole": { "type": "string", "enum": ["super_admin", "staff", "member"] },
+        "accessedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["docId", "memberId", "memberCode", "docType", "action", "viewerUid", "viewerName", "viewerRole", "accessedAt"]
+    },
+    "MonthlySavingsDue": {
+      "title": "MonthlySavingsDue",
+      "description": "Monthly savings contribution demand for an active member",
+      "type": "object",
+      "properties": {
+        "memberId": { "type": "string", "maxLength": 64 },
+        "memberCode": { "type": "string", "maxLength": 32 },
+        "memberName": { "type": "string", "maxLength": 120 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "financialYear": { "type": "string", "maxLength": 20 },
+        "periodKey": { "type": "string", "maxLength": 16 },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "expectedPaise": { "type": "integer" },
+        "paidPaise": { "type": "integer" },
+        "status": { "type": "string", "enum": ["paid", "partial", "pending", "overdue"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberId", "memberCode", "memberName", "ownerUid", "financialYear", "periodKey", "dueDate", "expectedPaise", "paidPaise", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "SavingsTransaction": {
+      "title": "SavingsTransaction",
+      "description": "Immutable savings collection or reversal entry",
+      "type": "object",
+      "properties": {
+        "memberId": { "type": "string", "maxLength": 64 },
+        "memberCode": { "type": "string", "maxLength": 32 },
+        "memberName": { "type": "string", "maxLength": 120 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "dueId": { "type": "string", "maxLength": 64 },
+        "periodKey": { "type": "string", "maxLength": 16 },
+        "financialYear": { "type": "string", "maxLength": 20 },
+        "amountPaise": { "type": "integer" },
+        "paymentMode": { "type": "string", "enum": ["cash", "upi", "bank_transfer", "other"] },
+        "referenceNo": { "type": "string", "maxLength": 80 },
+        "paymentDate": { "type": "string", "maxLength": 20 },
+        "receiptNo": { "type": "string", "maxLength": 40 },
+        "entryType": { "type": "string", "enum": ["collection", "reversal"] },
+        "reversedTxId": { "type": "string", "maxLength": 64 },
+        "remarks": { "type": "string", "maxLength": 300 },
+        "recordedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberId", "memberCode", "memberName", "ownerUid", "dueId", "periodKey", "financialYear", "amountPaise", "paymentMode", "referenceNo", "paymentDate", "receiptNo", "entryType", "remarks", "recordedBy", "createdAt"]
+    },
+    "LoanApplication": {
+      "title": "LoanApplication",
+      "description": "Loan application submitted by member or admin on member's behalf",
+      "type": "object",
+      "properties": {
+        "applicationNo": { "type": "string", "maxLength": 40 },
+        "memberId": { "type": "string", "maxLength": 64 },
+        "memberCode": { "type": "string", "maxLength": 32 },
+        "memberName": { "type": "string", "maxLength": 120 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "requestedPaise": { "type": "integer" },
+        "purpose": { "type": "string", "maxLength": 200 },
+        "requestedTenureMonths": { "type": "integer" },
+        "preferredInterestRate": { "type": "number" },
+        "applicationDate": { "type": "string", "maxLength": 20 },
+        "remarks": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["submitted", "under_review", "approved", "rejected", "disbursed", "closed"] },
+        "approvedPaise": { "type": "integer" },
+        "approvedRate": { "type": "number" },
+        "approvedTenureMonths": { "type": "integer" },
+        "interestMethod": { "type": "string", "enum": ["flat", "reducing", "custom"] },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "reviewRemarks": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["applicationNo", "memberId", "memberCode", "memberName", "ownerUid", "requestedPaise", "purpose", "requestedTenureMonths", "preferredInterestRate", "applicationDate", "remarks", "status", "interestMethod", "createdAt", "updatedAt"]
+    },
+    "Loan": {
+      "title": "Loan",
+      "description": "Disbursed loan account with principal and interest tracking in paise",
+      "type": "object",
+      "properties": {
+        "loanNo": { "type": "string", "maxLength": 40 },
+        "applicationId": { "type": "string", "maxLength": 64 },
+        "memberId": { "type": "string", "maxLength": 64 },
+        "memberCode": { "type": "string", "maxLength": 32 },
+        "memberName": { "type": "string", "maxLength": 120 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "financialYear": { "type": "string", "maxLength": 20 },
+        "principalPaise": { "type": "integer" },
+        "annualInterestRate": { "type": "number" },
+        "monthlyInterestRate": { "type": "number" },
+        "interestMethod": { "type": "string", "enum": ["flat", "reducing", "custom"] },
+        "tenureMonths": { "type": "integer" },
+        "repaymentFrequency": { "type": "string", "enum": ["monthly", "biweekly", "weekly"] },
+        "emiPaise": { "type": "integer" },
+        "totalInterestPaise": { "type": "integer" },
+        "totalPayablePaise": { "type": "integer" },
+        "principalPaidPaise": { "type": "integer" },
+        "interestPaidPaise": { "type": "integer" },
+        "outstandingPrincipalPaise": { "type": "integer" },
+        "outstandingInterestPaise": { "type": "integer" },
+        "disbursementDate": { "type": "string", "maxLength": 20 },
+        "firstRepaymentDate": { "type": "string", "maxLength": 20 },
+        "disbursementMode": { "type": "string", "enum": ["cash", "bank_transfer", "upi", "other"] },
+        "status": { "type": "string", "enum": ["active", "closed", "overdue"] },
+        "disbursedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["loanNo", "applicationId", "memberId", "memberCode", "memberName", "ownerUid", "financialYear", "principalPaise", "annualInterestRate", "monthlyInterestRate", "interestMethod", "tenureMonths", "repaymentFrequency", "emiPaise", "totalInterestPaise", "totalPayablePaise", "principalPaidPaise", "interestPaidPaise", "outstandingPrincipalPaise", "outstandingInterestPaise", "disbursementDate", "firstRepaymentDate", "disbursementMode", "status", "disbursedBy", "createdAt", "updatedAt"]
+    },
+    "RepaymentSchedule": {
+      "title": "RepaymentSchedule",
+      "description": "Amortized loan repayment instalment row",
+      "type": "object",
+      "properties": {
+        "loanId": { "type": "string", "maxLength": 64 },
+        "loanNo": { "type": "string", "maxLength": 40 },
+        "memberId": { "type": "string", "maxLength": 64 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "installmentNo": { "type": "integer" },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "openingPrincipalPaise": { "type": "integer" },
+        "principalDuePaise": { "type": "integer" },
+        "interestDuePaise": { "type": "integer" },
+        "totalDuePaise": { "type": "integer" },
+        "closingPrincipalPaise": { "type": "integer" },
+        "principalPaidPaise": { "type": "integer" },
+        "interestPaidPaise": { "type": "integer" },
+        "status": { "type": "string", "enum": ["pending", "partial", "paid", "overdue"] },
+        "paidDate": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["loanId", "loanNo", "memberId", "ownerUid", "installmentNo", "dueDate", "openingPrincipalPaise", "principalDuePaise", "interestDuePaise", "totalDuePaise", "closingPrincipalPaise", "principalPaidPaise", "interestPaidPaise", "status", "createdAt", "updatedAt"]
+    },
+    "LoanRepayment": {
+      "title": "LoanRepayment",
+      "description": "Immutable loan repayment transaction or reversal entry",
+      "type": "object",
+      "properties": {
+        "loanId": { "type": "string", "maxLength": 64 },
+        "loanNo": { "type": "string", "maxLength": 40 },
+        "memberId": { "type": "string", "maxLength": 64 },
+        "memberCode": { "type": "string", "maxLength": 32 },
+        "memberName": { "type": "string", "maxLength": 120 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "financialYear": { "type": "string", "maxLength": 20 },
+        "amountPaise": { "type": "integer" },
+        "principalAllocatedPaise": { "type": "integer" },
+        "interestAllocatedPaise": { "type": "integer" },
+        "paymentMode": { "type": "string", "enum": ["cash", "upi", "bank_transfer", "other"] },
+        "referenceNo": { "type": "string", "maxLength": 80 },
+        "paymentDate": { "type": "string", "maxLength": 20 },
+        "receiptNo": { "type": "string", "maxLength": 40 },
+        "repaymentType": { "type": "string", "enum": ["regular", "partial", "advance", "early_closure", "reversal"] },
+        "reversedRepaymentId": { "type": "string", "maxLength": 64 },
+        "remarks": { "type": "string", "maxLength": 300 },
+        "recordedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["loanId", "loanNo", "memberId", "memberCode", "memberName", "ownerUid", "financialYear", "amountPaise", "principalAllocatedPaise", "interestAllocatedPaise", "paymentMode", "referenceNo", "paymentDate", "receiptNo", "repaymentType", "remarks", "recordedBy", "createdAt"]
+    },
+    "CashBankTransaction": {
+      "title": "CashBankTransaction",
+      "description": "Double-verified cash and bank accounting ledger entry",
+      "type": "object",
+      "properties": {
+        "txDate": { "type": "string", "maxLength": 20 },
+        "financialYear": { "type": "string", "maxLength": 20 },
+        "accountType": { "type": "string", "enum": ["cash", "bank"] },
+        "category": { "type": "string", "enum": ["opening_balance", "savings_collection", "loan_disbursement", "principal_recovery", "interest_collection", "other_receipt", "other_payment", "reversal"] },
+        "direction": { "type": "string", "enum": ["inflow", "outflow"] },
+        "amountPaise": { "type": "integer" },
+        "memberId": { "type": "string", "maxLength": 64 },
+        "loanId": { "type": "string", "maxLength": 64 },
+        "referenceId": { "type": "string", "maxLength": 64 },
+        "particulars": { "type": "string", "maxLength": 300 },
+        "recordedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["txDate", "financialYear", "accountType", "category", "direction", "amountPaise", "particulars", "recordedBy", "createdAt"]
+    },
+    "GroupSettings": {
+      "title": "GroupSettings",
+      "description": "Global configuration for the savings group",
+      "type": "object",
+      "properties": {
+        "groupName": { "type": "string", "maxLength": 120 },
+        "groupTagline": { "type": "string", "maxLength": 200 },
+        "groupAddress": { "type": "string", "maxLength": 300 },
+        "groupLogoText": { "type": "string", "maxLength": 40 },
+        "financialYear": { "type": "string", "maxLength": 20 },
+        "standardMonthlySavingsPaise": { "type": "integer" },
+        "collectionDueDay": { "type": "integer" },
+        "defaultInterestRate": { "type": "number" },
+        "defaultInterestMethod": { "type": "string", "enum": ["flat", "reducing", "custom"] },
+        "repaymentFrequency": { "type": "string", "enum": ["monthly", "biweekly", "weekly"] },
+        "currency": { "type": "string", "maxLength": 10 },
+        "dateFormat": { "type": "string", "maxLength": 20 },
+        "openingCashPaise": { "type": "integer" },
+        "openingBankPaise": { "type": "integer" },
+        "initialSetupCompleted": { "type": "boolean" },
+        "primaryAdminUid": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupName", "groupTagline", "groupAddress", "financialYear", "standardMonthlySavingsPaise", "collectionDueDay", "defaultInterestRate", "defaultInterestMethod", "repaymentFrequency", "currency", "dateFormat", "openingCashPaise", "openingBankPaise", "initialSetupCompleted", "primaryAdminUid", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "StaffPermission": {
+      "title": "StaffPermission",
+      "description": "Granular RBAC permission flags for authorized staff",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "canViewMembers": { "type": "boolean" },
+        "canAddMembers": { "type": "boolean" },
+        "canRecordSavings": { "type": "boolean" },
+        "canRecordRepayments": { "type": "boolean" },
+        "canViewLoans": { "type": "boolean" },
+        "canApproveLoans": { "type": "boolean" },
+        "canDisburseLoans": { "type": "boolean" },
+        "canVerifyPayments": { "type": "boolean" },
+        "canViewReports": { "type": "boolean" },
+        "canExportReports": { "type": "boolean" },
+        "canManageSettings": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "email", "fullName", "canViewMembers", "canAddMembers", "canRecordSavings", "canRecordRepayments", "canViewLoans", "canApproveLoans", "canDisburseLoans", "canVerifyPayments", "canViewReports", "canExportReports", "canManageSettings", "isActive", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "In-app notification record",
+      "type": "object",
+      "properties": {
+        "targetUid": { "type": "string", "maxLength": 128 },
+        "targetRole": { "type": "string", "enum": ["all_admins", "member", "staff"] },
+        "memberId": { "type": "string", "maxLength": 64 },
+        "type": { "type": "string", "maxLength": 60 },
+        "title": { "type": "string", "maxLength": 150 },
+        "message": { "type": "string", "maxLength": 400 },
+        "isRead": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetUid", "targetRole", "type", "title", "message", "isRead", "createdBy", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable security and financial audit trail entry",
+      "type": "object",
+      "properties": {
+        "txId": { "type": "string", "maxLength": 80 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 120 },
+        "userRole": { "type": "string", "enum": ["super_admin", "staff", "member"] },
+        "action": { "type": "string", "maxLength": 80 },
+        "entityType": { "type": "string", "maxLength": 60 },
+        "entityId": { "type": "string", "maxLength": 80 },
+        "previousValue": { "type": "string", "maxLength": 1000 },
+        "newValue": { "type": "string", "maxLength": 1000 },
+        "txDate": { "type": "string", "maxLength": 20 },
+        "remarks": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["txId", "userId", "userName", "userRole", "action", "entityType", "entityId", "previousValue", "newValue", "txDate", "remarks", "createdAt"]
+    },
+    "MemberPaymentSubmission": {
+      "title": "MemberPaymentSubmission",
+      "description": "Member-submitted monthly payment proof and admin verification state prior to atomic ledger posting",
+      "type": "object",
+      "properties": {
+        "submission_id": { "type": "string", "maxLength": 64 },
+        "member_id": { "type": "string", "maxLength": 64 },
+        "member_code": { "type": "string", "maxLength": 32 },
+        "member_name": { "type": "string", "maxLength": 120 },
+        "payment_month": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$" },
+        "payment_reference_no": { "type": "string", "maxLength": 64 },
+        "payment_date": { "type": "string", "maxLength": 20 },
+        "savings_amount": { "type": "integer" },
+        "principal_amount": { "type": "integer" },
+        "interest_amount": { "type": "integer" },
+        "other_charges": { "type": "integer" },
+        "total_amount": { "type": "integer" },
+        "loan_id": { "type": "string", "maxLength": 64 },
+        "loan_no": { "type": "string", "maxLength": 40 },
+        "transaction_id": { "type": "string", "maxLength": 80 },
+        "payment_mode": { "type": "string", "enum": ["cash", "upi", "bank_transfer", "other"] },
+        "attachment_path": { "type": "string", "maxLength": 300 },
+        "attachment_file_name": { "type": "string", "maxLength": 200 },
+        "attachment_mime_type": { "type": "string", "maxLength": 80 },
+        "remarks": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["SUBMITTED", "UNDER VERIFICATION", "APPROVED", "REJECTED", "CORRECTION REQUIRED"] },
+        "submitted_at": { "type": "string", "format": "date-time" },
+        "submitted_by": { "type": "string", "maxLength": 128 },
+        "verified_by": { "type": "string", "maxLength": 128 },
+        "verified_by_name": { "type": "string", "maxLength": 120 },
+        "verified_at": { "type": "string", "format": "date-time" },
+        "verification_remarks": { "type": "string", "maxLength": 300 },
+        "rejection_reason": { "type": "string", "maxLength": 300 },
+        "accounting_posted": { "type": "boolean" },
+        "official_transaction_id": { "type": "string", "maxLength": 80 },
+        "official_receipt_no": { "type": "string", "maxLength": 40 },
+        "official_savings_tx_id": { "type": "string", "maxLength": 64 },
+        "official_repayment_id": { "type": "string", "maxLength": 64 },
+        "official_other_charge_tx_id": { "type": "string", "maxLength": 64 },
+        "allocation_mismatch_flag": { "type": "boolean" },
+        "allocation_mismatch_note": { "type": "string", "maxLength": 300 },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["submission_id", "member_id", "member_code", "member_name", "payment_month", "payment_reference_no", "payment_date", "savings_amount", "principal_amount", "interest_amount", "other_charges", "total_amount", "transaction_id", "payment_mode", "remarks", "status", "submitted_at", "submitted_by", "accounting_posted"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "User authentication profiles and roles"
+    },
+    "/account_invites/{inviteEmail}": {
+      "schema": { "$ref": "#/entities/AccountInvite" },
+      "description": "Invitations for second super admin, staff, and members"
+    },
+    "/members/{memberId}": {
+      "schema": { "$ref": "#/entities/Member" },
+      "description": "Savings group member master directory"
+    },
+    "/monthly_savings_dues/{dueId}": {
+      "schema": { "$ref": "#/entities/MonthlySavingsDue" },
+      "description": "Monthly savings dues generated for active members"
+    },
+    "/savings_transactions/{txId}": {
+      "schema": { "$ref": "#/entities/SavingsTransaction" },
+      "description": "Immutable savings payment and reversal ledger"
+    },
+    "/loan_applications/{appId}": {
+      "schema": { "$ref": "#/entities/LoanApplication" },
+      "description": "Loan applications submitted by members"
+    },
+    "/loans/{loanId}": {
+      "schema": { "$ref": "#/entities/Loan" },
+      "description": "Disbursed loans and balance tracking"
+    },
+    "/repayment_schedules/{scheduleId}": {
+      "schema": { "$ref": "#/entities/RepaymentSchedule" },
+      "description": "Amortization repayment schedule entries"
+    },
+    "/loan_repayments/{repaymentId}": {
+      "schema": { "$ref": "#/entities/LoanRepayment" },
+      "description": "Immutable loan repayment and reversal entries"
+    },
+    "/cash_bank_transactions/{ledgerId}": {
+      "schema": { "$ref": "#/entities/CashBankTransaction" },
+      "description": "Cash and bank financial ledger"
+    },
+    "/group_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/GroupSettings" },
+      "description": "Singleton group configuration at config"
+    },
+    "/staff_permissions/{userId}": {
+      "schema": { "$ref": "#/entities/StaffPermission" },
+      "description": "Granular permissions for staff accounts"
+    },
+    "/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "In-app notifications for admins and members"
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable audit trail"
+    },
+    "/member_documents/{docId}": {
+      "schema": { "$ref": "#/entities/MemberDocument" },
+      "description": "Private KYC document metadata referencing private storage paths"
+    },
+    "/document_access_logs/{logId}": {
+      "schema": { "$ref": "#/entities/DocumentAccessLog" },
+      "description": "Immutable KYC document access audit trail"
+    },
+    "/member_payment_submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/MemberPaymentSubmission" },
+      "description": "Member-submitted monthly payment entries and admin verification workflow"
+    }
+  }
+}

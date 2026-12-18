@@ -1,0 +1,67 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Default deny all public or unauthorized access
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidKycFile() {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && (
+          request.resource.contentType == 'application/pdf'
+          || request.resource.contentType == 'image/jpeg'
+          || request.resource.contentType == 'image/png'
+        );
+    }
+
+    // Private member KYC folder: member_docs/{memberId}/{docType}/{fileName}
+    // Never publicly readable; only authenticated Super Admins, Staff with canViewMembers, or the matching Member
+    match /member_docs/{memberId}/{docType}/{fileName} {
+      allow read: if isSignedIn() && (
+        firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'super_admin'
+        || firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.memberId == memberId
+        || (
+          firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'staff'
+          && firestore.get(/databases/(default)/documents/staff_permissions/$(request.auth.uid)).data.isActive == true
+          && firestore.get(/databases/(default)/documents/staff_permissions/$(request.auth.uid)).data.canViewMembers == true
+        )
+      );
+
+      allow write: if isSignedIn() && isValidKycFile() && (
+        firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'super_admin'
+        || (
+          firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'staff'
+          && firestore.get(/databases/(default)/documents/staff_permissions/$(request.auth.uid)).data.isActive == true
+          && firestore.get(/databases/(default)/documents/staff_permissions/$(request.auth.uid)).data.canAddMembers == true
+        )
+      );
+    }
+
+    // Private member payment proof folder: payment_receipts/{memberId}/{submissionId}/{fileName}
+    // Never publicly readable; only Super Admins, Staff with canVerifyPayments, or the owning Member
+    match /payment_receipts/{memberId}/{submissionId}/{fileName} {
+      allow read: if isSignedIn() && (
+        firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'super_admin'
+        || firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.memberId == memberId
+        || (
+          firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'staff'
+          && firestore.get(/databases/(default)/documents/staff_permissions/$(request.auth.uid)).data.isActive == true
+          && firestore.get(/databases/(default)/documents/staff_permissions/$(request.auth.uid)).data.canVerifyPayments == true
+        )
+      );
+
+      allow write: if isSignedIn() && isValidKycFile() && (
+        firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'super_admin'
+        || firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.memberId == memberId
+      );
+    }
+  }
+}
